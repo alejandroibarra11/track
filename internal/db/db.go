@@ -156,6 +156,48 @@ func (db *DB) GetMenuTimes() (MenuTimes, error) {
 	}, nil
 }
 
+func (db *DB) GetLastCompletedSession() (*Session, error) {
+	row := db.conn.QueryRow(`
+		SELECT s.id, t.name, s.start_at, s.end_at, s.notes, s.expected_duration
+		FROM sessions s
+		JOIN topics t ON t.id = s.topic_id
+		WHERE s.end_at IS NOT NULL
+		ORDER BY s.end_at DESC
+		LIMIT 1
+	`)
+
+	var (
+		session          Session
+		startStr, endStr string
+		expectedMinutes  sql.NullInt64
+	)
+
+	if err := row.Scan(&session.ID, &session.Topic, &startStr, &endStr, &session.Notes, &expectedMinutes); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	start, err := time.Parse(time.RFC3339, startStr)
+	if err != nil {
+		return nil, err
+	}
+	end, err := time.Parse(time.RFC3339, endStr)
+	if err != nil {
+		return nil, err
+	}
+
+	session.StartAt = start
+	session.EndAt = end
+	if expectedMinutes.Valid {
+		session.ExpectedDuration = time.Duration(expectedMinutes.Int64) * time.Minute
+	}
+	session.ActualDuration = end.Sub(start)
+
+	return &session, nil
+}
+
 func (db *DB) GetWeekStreak() (int, error) {
 
 	return 0, nil

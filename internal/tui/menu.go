@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/alejandroibarra11/learn-tracker/internal/core"
@@ -21,10 +22,11 @@ const (
 )
 
 type menu_key_map struct {
-	quit       key.Binding
-	newSession key.Binding
-	progress   key.Binding
-	milestones key.Binding
+	quit        key.Binding
+	newSession  key.Binding
+	progress    key.Binding
+	milestones  key.Binding
+	topicCreate key.Binding
 }
 
 type MenuModel struct {
@@ -75,6 +77,10 @@ func StartMenu(tracker *core.Tracker) error {
 				key.WithKeys("m"),
 				key.WithHelp("m", "milestones"),
 			),
+			topicCreate: key.NewBinding(
+				key.WithKeys("t"),
+				key.WithHelp("t", "create topic"),
+			),
 		},
 	}
 
@@ -101,6 +107,18 @@ func (m model_menu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case key.Matches(msg, m.keys.quit):
 			return m, tea.Quit
+		case key.Matches(msg, m.keys.newSession):
+			m.err = StartNewSession(m.tracker)
+			return m, tea.Quit
+		case key.Matches(msg, m.keys.progress):
+			m.err = StartProgressView(m.tracker)
+			return m, tea.Quit
+		case key.Matches(msg, m.keys.milestones):
+			m.err = StartMilestonesView(m.tracker)
+			return m, tea.Quit
+		case key.Matches(msg, m.keys.topicCreate):
+			m.err = StartTopicCreator(m.tracker)
+			return m, tea.Quit
 		}
 	}
 	return m, nil
@@ -111,6 +129,7 @@ func (m model_menu) generateWeekGraph() string {
 	// Convert durations to hours for the graph
 	data := make([]float64, 7)
 	dayNames := []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
+	const graphWidth = 60
 
 	for i, duration := range m.menu.WeekSummary {
 		// round to 0 decimal places
@@ -120,41 +139,45 @@ func (m model_menu) generateWeekGraph() string {
 	// Create the graph with custom configuration
 	graph := asciigraph.Plot(data,
 		asciigraph.Height(8),
-		asciigraph.Width(60),
+		asciigraph.Width(graphWidth),
 		asciigraph.Caption("Weekly Progress"),
 		asciigraph.Precision(0),
 	)
 
 	// Add day labels below the graph
-	dayLabels := ""
+	var dayLabelsBuilder strings.Builder
 	dayLabelsPadding := 4
-	dayLabelsPaddingLeft := dayLabelsPadding
-	dayLabels += fmt.Sprintf("%-"+strconv.Itoa(dayLabelsPaddingLeft)+"s", "")
-	fmt.Println((60 - dayLabelsPadding) / len(dayNames))
-	dayPrefixLen := (60 + dayLabelsPadding) / len(dayNames)
+	dayLabelsBuilder.WriteString(strings.Repeat(" ", dayLabelsPadding))
+	dayPrefixLen := int(math.Floor(float64(graphWidth+dayLabelsPadding) / float64(len(dayNames))))
+	if dayPrefixLen < 3 {
+		dayPrefixLen = 3
+	}
 	for _, day := range dayNames {
-		dayLabels += fmt.Sprintf("%-"+strconv.Itoa(dayPrefixLen)+"s", day)
+		dayLabelsBuilder.WriteString(fmt.Sprintf("%-"+strconv.Itoa(dayPrefixLen)+"s", day))
 	}
 
-	return graph + "\n" + dayLabels
+	return graph + "\n" + dayLabelsBuilder.String()
 }
 
 func (m model_menu) View() string {
 	width := 140 // Fixed width for better table layout
+	bgColor := lipgloss.Color("235")
+	accentColor := lipgloss.Color("14")
+	mutedColor := lipgloss.Color("7")
 
 	// Main container style
 	var mainBoxS = lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("14")).
-		Background(lipgloss.Color("235")).
+		BorderForeground(accentColor).
+		Background(bgColor).
 		Padding(0).
 		Width(width)
 
 	// Header style
 	var headerS = lipgloss.NewStyle().
 		Bold(true).
-		Foreground(lipgloss.Color("14")).
-		Background(lipgloss.Color("235")).
+		Foreground(accentColor).
+		Background(bgColor).
 		Align(lipgloss.Left).
 		Padding(0, 3).
 		Width(width)
@@ -162,7 +185,7 @@ func (m model_menu) View() string {
 	var rowS = lipgloss.NewStyle().
 		Border(lipgloss.NormalBorder()).
 		BorderForeground(lipgloss.Color("8")).
-		Background(lipgloss.Color("235")).
+		Background(bgColor).
 		BorderLeft(false).
 		BorderRight(false).
 		Padding(0, 3).
@@ -174,55 +197,140 @@ func (m model_menu) View() string {
 		BorderBottom(true).
 		BorderLeft(false).
 		BorderRight(false).
-		Background(lipgloss.Color("235"))
+		Background(bgColor)
 
 	// Last row (bottom border)
 
 	// Help text style
 	var helpS = lipgloss.NewStyle().
 		Foreground(lipgloss.Color("8")).
-		BorderForeground(lipgloss.Color("14")).
+		BorderForeground(accentColor).
+		Background(bgColor).
 		Align(lipgloss.Center).
 		Width(width - 4)
 
 	header := headerS.Render("📚 Focus Tracker v0.1")
 
-	// format time to 8h 10m
-	weekTopicsS := lipgloss.NewStyle().
-		BorderForeground(lipgloss.Color("14")).
-		Width(width).
-		BorderLeft(false).
-		BorderRight(false).
-		Padding(0, 0)
-
-	weekTopicsContent := ""
-	for index, topic := range m.menu.MenuTimes.WeekTopics {
-		weekTopicsContent += lipgloss.JoinHorizontal(lipgloss.Center, "• "+topic+": ", utils.FormatDuration(m.menu.MenuTimes.WeekSessions[topic]))
-		if index < len(m.menu.MenuTimes.WeekTopics)-1 {
-			weekTopicsContent += "\n"
-		}
+	// Summary stats
+	statBoxWidth := (width / 3) - 4
+	if statBoxWidth < 24 {
+		statBoxWidth = 24
 	}
+	statBoxS := lipgloss.NewStyle().
+		Border(lipgloss.NormalBorder()).
+		BorderForeground(accentColor).
+		Background(bgColor).
+		Padding(1, 2).
+		MarginRight(2).
+		Width(statBoxWidth)
+	statTitleS := lipgloss.NewStyle().
+		Foreground(accentColor).
+		Background(bgColor).
+		Bold(true)
+	statValueS := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("15")).
+		Background(bgColor).
+		Bold(true)
+	statSecondaryS := lipgloss.NewStyle().
+		Foreground(mutedColor).
+		Background(bgColor)
+
+	streakInfo := statSecondaryS.Render(fmt.Sprintf("Streak: %d day(s)", m.menu.MenuTimes.WeekStreak))
+
+	todayBox := statBoxS.Render(
+		lipgloss.JoinVertical(
+			lipgloss.Left,
+			statTitleS.Render("Today Focus"),
+			statValueS.Render(utils.FormatDuration(m.menu.MenuTimes.TotalTodayDuration)),
+		),
+	)
+
+	weekBox := statBoxS.Render(
+		lipgloss.JoinVertical(
+			lipgloss.Left,
+			statTitleS.Render("Week Focus"),
+			statValueS.Render(utils.FormatDuration(m.menu.MenuTimes.TotalWeekDuration)),
+			streakInfo,
+		),
+	)
+
+	lastSessionDetails := statSecondaryS.Render("No session completed yet.")
+	lastSessionTopic := statSecondaryS.Render("-")
+	if last := m.menu.MenuTimes.LastSession; last != nil {
+		lastSessionTopic = statValueS.Render(last.Topic)
+		endedLabel := "in progress"
+		if !last.EndedAt.IsZero() {
+			endedLabel = last.EndedAt.Local().Format("Mon 15:04")
+		}
+		lastSessionDetails = statSecondaryS.Render(fmt.Sprintf("%s • ended %s", utils.FormatDuration(last.Duration), endedLabel))
+	}
+	lastSessionBox := statBoxS.
+		MarginRight(0).
+		Render(
+			lipgloss.JoinVertical(
+				lipgloss.Left,
+				statTitleS.Render("Last Session"),
+				lastSessionTopic,
+				lastSessionDetails,
+			),
+		)
+
+	summaryRow := firstRowS.Render(
+		lipgloss.JoinHorizontal(
+			lipgloss.Top,
+			todayBox,
+			weekBox,
+			lastSessionBox,
+		),
+	)
+
+	// Weekly topics breakdown
+	sectionTitleS := lipgloss.NewStyle().
+		Foreground(accentColor).
+		Background(bgColor).
+		Bold(true)
+	topicsLines := make([]string, 0, len(m.menu.MenuTimes.WeekTopics))
+	for _, topic := range m.menu.MenuTimes.WeekTopics {
+		topicsLines = append(topicsLines, fmt.Sprintf("• %s: %s", topic, utils.FormatDuration(m.menu.MenuTimes.WeekSessions[topic])))
+	}
+	if len(topicsLines) == 0 {
+		topicsLines = append(topicsLines, "• No sessions logged yet this week.")
+	}
+	lineStyle := lipgloss.NewStyle().Background(bgColor)
+	for i, line := range topicsLines {
+		topicsLines[i] = lineStyle.Render(line)
+	}
+	listContent := lipgloss.JoinVertical(lipgloss.Left, topicsLines...)
+	weekTopicsContent := lipgloss.JoinVertical(
+		lipgloss.Left,
+		sectionTitleS.Render("Weekly focus by topic"),
+		listContent,
+		"",
+		statSecondaryS.Render("Total: "+utils.FormatDuration(m.menu.MenuTimes.TotalWeekDuration)),
+	)
+
 	graphContent := m.generateWeekGraph()
 	graphS := lipgloss.NewStyle().
 		Border(lipgloss.NormalBorder()).
-		BorderForeground(lipgloss.Color("14")).
+		BorderForeground(accentColor).
 		Width(width).
 		BorderBottom(true).
 		BorderTop(false).
 		BorderLeft(false).
 		BorderRight(false).
+		Background(bgColor).
 		Padding(1, 2).
 		Height(8).
 		Width(width)
 
 	graphTitleS := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("14")).
-		Background(lipgloss.Color("235")).
+		Foreground(accentColor).
+		Background(bgColor).
 		Width(width).
 		Align(lipgloss.Left).
 		Padding(0, 3).
 		Border(lipgloss.NormalBorder()).
-		BorderForeground(lipgloss.Color("14")).
+		BorderForeground(accentColor).
 		BorderBottom(true).
 		BorderTop(false).
 		BorderLeft(false).
@@ -231,17 +339,14 @@ func (m model_menu) View() string {
 		Align(lipgloss.Left).
 		Height(1)
 
-	weekCompilation := lipgloss.JoinVertical(
-		lipgloss.Center,
-		weekTopicsS.Render(weekTopicsContent),
-		"Total: "+utils.FormatDuration(m.menu.MenuTimes.TotalWeekDuration),
-	)
-
-	firstRowContent := weekCompilation
+	middleRow := rowS.Copy().
+		BorderBottom(true).
+		Render(weekTopicsContent)
 	// Create table rows
 	rows := []string{
-		firstRowS.Render(firstRowContent),
-		graphTitleS.Render("📊 Semana actual (Lunes - Domingo)"),
+		summaryRow,
+		middleRow,
+		graphTitleS.Render("📊 Weekly progress (Mon - Sun)"),
 		graphS.Render(
 
 			graphContent),
@@ -250,9 +355,53 @@ func (m model_menu) View() string {
 	// Join rows with newlines
 	tableContent := lipgloss.JoinVertical(lipgloss.Left, rows...)
 
-	helpText := helpS.Render("Shortcuts: [n] new session, [p] progress, [m] millestones [q] quit")
+	helpText := helpS.Render("Shortcuts: [n] new session, [t] create topic, [p] progress, [m] milestones, [q] quit")
 
 	return mainBoxS.Render(
 		lipgloss.JoinVertical(lipgloss.Left, header, "", tableContent, "", helpText),
 	)
+}
+
+// StartNewSession starts a new session flow
+func StartNewSession(tracker *core.Tracker) error {
+	// Import the start picker from the existing start command
+	topics, err := tracker.GetTopics()
+	if err != nil {
+		return err
+	}
+
+	choice, notes, expectedDuration, cancelled, err := StartPicker(topics, "")
+	if err != nil {
+		return err
+	}
+	if cancelled && choice == "" {
+		return nil
+	}
+	if err := tracker.StartSession(choice, notes, expectedDuration); err != nil {
+		return err
+	}
+
+	fmt.Printf("⏱️ Started: %s\n", choice)
+
+	// Show dashboard after starting session (like in start.go)
+	activeSession, err := tracker.GetActiveSession()
+	if err != nil {
+		return err
+	}
+	_, _, _, _, err = StartDashboard(tracker, activeSession)
+	return err
+}
+
+// StartProgressView shows a detailed progress view
+func StartProgressView(tracker *core.Tracker) error {
+	fmt.Println("📊 Progress View - Coming Soon!")
+	fmt.Println("This will show detailed analytics and charts.")
+	return nil
+}
+
+// StartMilestonesView shows milestones management
+func StartMilestonesView(tracker *core.Tracker) error {
+	fmt.Println("🎯 Milestones View - Coming Soon!")
+	fmt.Println("This will show your learning goals and milestones.")
+	return nil
 }

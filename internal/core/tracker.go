@@ -1,6 +1,7 @@
 package core
 
 import (
+	"sort"
 	"time"
 
 	database "github.com/alejandroibarra11/learn-tracker/internal/db"
@@ -10,6 +11,12 @@ type Tracker struct {
 	store *database.DB
 }
 
+type LastSessionInfo struct {
+	Topic    string
+	Duration time.Duration
+	EndedAt  time.Time
+}
+
 type MenuTimes struct {
 	TodaySessions      map[string]time.Duration
 	WeekSessions       map[string]time.Duration
@@ -17,6 +24,7 @@ type MenuTimes struct {
 	TotalWeekDuration  time.Duration
 	WeekStreak         int
 	WeekTopics         []string
+	LastSession        *LastSessionInfo
 }
 
 func NewTracker() (*Tracker, error) {
@@ -72,6 +80,22 @@ func (t *Tracker) GetMenuTimes() (MenuTimes, error) {
 	if err != nil {
 		return MenuTimes{}, err
 	}
+	lastSession, err := t.store.GetLastCompletedSession()
+	if err != nil {
+		return MenuTimes{}, err
+	}
+	var lastSessionInfo *LastSessionInfo
+	if lastSession != nil {
+		duration := lastSession.ActualDuration
+		if duration == 0 && !lastSession.EndAt.IsZero() && !lastSession.StartAt.IsZero() {
+			duration = lastSession.EndAt.Sub(lastSession.StartAt)
+		}
+		lastSessionInfo = &LastSessionInfo{
+			Topic:    lastSession.Topic,
+			Duration: duration,
+			EndedAt:  lastSession.EndAt,
+		}
+	}
 	totalTodayDuration := time.Duration(0)
 	for _, duration := range menuTimes.TodaySessions {
 		totalTodayDuration += duration
@@ -84,6 +108,7 @@ func (t *Tracker) GetMenuTimes() (MenuTimes, error) {
 	for topic := range menuTimes.WeekSessions {
 		weekTopics = append(weekTopics, topic)
 	}
+	sort.Strings(weekTopics)
 	return MenuTimes{
 		TodaySessions:      menuTimes.TodaySessions,
 		WeekSessions:       menuTimes.WeekSessions,
@@ -91,5 +116,6 @@ func (t *Tracker) GetMenuTimes() (MenuTimes, error) {
 		TotalWeekDuration:  totalWeekDuration,
 		WeekStreak:         menuTimes.WeekStreak,
 		WeekTopics:         weekTopics,
+		LastSession:        lastSessionInfo,
 	}, nil
 }
