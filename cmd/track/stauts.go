@@ -27,8 +27,28 @@ var statusCmd = &cobra.Command{
 			}
 			return err
 		}
+		if session == nil {
+			fmt.Println("No active session found")
+			return nil
+		}
 		currentDuration := time.Since(session.StartAt)
-		fmt.Printf("Active session: %s (started at %s, expected duration: %s, current duration: %s)\n", session.Topic, session.StartAt.Format("15:04:05"), utils.FormatDuration(session.ExpectedDuration), utils.FormatDuration(currentDuration))
+		if session.ExpectedDuration <= 0 {
+			fmt.Printf(
+				"Active session: %s (started at %s, expected duration: manual, current duration: %s)\n",
+				session.Topic,
+				session.StartAt.Format("15:04:05"),
+				utils.FormatDuration(currentDuration),
+			)
+			fmt.Println("This session will keep running until you stop it with 'track stop'.")
+			return nil
+		}
+		fmt.Printf(
+			"Active session: %s (started at %s, expected duration: %s, current duration: %s)\n",
+			session.Topic,
+			session.StartAt.Format("15:04:05"),
+			utils.FormatDuration(session.ExpectedDuration),
+			utils.FormatDuration(currentDuration),
+		)
 		if currentDuration > session.ExpectedDuration {
 			fmt.Println("Session has exceeded the expected duration")
 		} else {

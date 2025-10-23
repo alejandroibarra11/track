@@ -5,6 +5,7 @@ import (
 	"time"
 
 	database "github.com/alejandroibarra11/learn-tracker/internal/db"
+	"github.com/alejandroibarra11/learn-tracker/internal/utils"
 	"github.com/charmbracelet/bubbles/list"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -55,7 +56,7 @@ func StartPicker(topics []database.Topic, presetNotes string) (choice string, no
 	ti.Focus()
 
 	et := textinput.New()
-	et.Placeholder = "Duración esperada en minutos. Enter para iniciar"
+	et.Placeholder = "Duración esperada en minutos o 'manual'. Enter para iniciar"
 	et.CharLimit = 10
 	et.Prompt = "⌛ "
 
@@ -76,7 +77,7 @@ func StartPicker(topics []database.Topic, presetNotes string) (choice string, no
 	}
 
 	if finalM, ok := finalModel.(model_picker); ok {
-		expectedDuration, err := time.ParseDuration(finalM.et.Value() + "m")
+		expectedDuration, _, err := utils.ParseExpectedDurationInput(finalM.et.Value())
 		if err != nil {
 			return "", "", 0, true, err
 		}
@@ -174,7 +175,12 @@ func (m model_picker) View() string {
 	case phasePick:
 		return boxS.Render(titleS.Render("Iniciar sesión")+"\n\n"+m.l.View()) + "\n(q para cancelar)"
 	case phaseNotes:
-		return boxS.Render(titleS.Render(fmt.Sprintf("Tema: %s", m.selected))+"\n\n"+m.ti.View()+"\n\n"+titleS.Render("Duración esperada")+"\n\n"+m.et.View()) + "\n(Enter para iniciar, q para cancelar)"
+		return boxS.Render(
+			titleS.Render(fmt.Sprintf("Tema: %s", m.selected))+"\n\n"+
+				m.ti.View()+"\n\n"+
+				titleS.Render("Duración esperada")+"\n\n"+
+				m.et.View(),
+		) + "\n(Enter para iniciar, escribe 'manual' para sin límite, q para cancelar)"
 	default:
 		return ""
 	}

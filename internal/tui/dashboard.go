@@ -39,6 +39,9 @@ type DashboardModel struct {
 }
 
 func (m *DashboardModel) GetProgressPercentage() float64 {
+	if m.activeSession == nil || m.activeSession.ExpectedDuration <= 0 {
+		return 0
+	}
 	currentDuration := time.Since(m.activeSession.StartAt)
 	return float64(currentDuration.Minutes()) / float64(m.activeSession.ExpectedDuration.Minutes())
 }
@@ -68,11 +71,14 @@ func StartDashboard(tracker *core.Tracker, activeSession *database.Session) (cho
 	progress.Width = 60
 
 	var t timer.Model
-	if activeSession != nil {
+	if activeSession != nil && activeSession.ExpectedDuration > 0 {
 		restTime := activeSession.ExpectedDuration - time.Since(activeSession.StartAt)
-		t = timer.New(time.Second * time.Duration(restTime.Seconds()))
+		if restTime < 0 {
+			restTime = 0
+		}
+		t = timer.New(restTime)
 	} else {
-		t = timer.New(time.Second * 1)
+		t = timer.New(time.Second)
 	}
 
 	m := model_dashboard{
@@ -157,11 +163,14 @@ func (m model_dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case TickMsg:
 		if m.dashboard.activeSession != nil {
+			if m.dashboard.activeSession.ExpectedDuration <= 0 {
+				return m, tickCmd()
+			}
 			progressPercentage := m.dashboard.GetProgressPercentage()
 			if progressPercentage >= 1 {
 				m.dashboard.activeSession = nil
 				m.dashboard.createSession = false
-				beeep.Notify("Time Tracker", "Session completed", "")
+				_ = beeep.Notify("Time Tracker", "Session completed", "")
 				m.tracker.StopLastSession()
 				var cmd tea.Cmd
 				m.t, cmd = m.t.Update(timer.TickMsg{})
@@ -215,16 +224,24 @@ func (m model_dashboard) View() string {
 	var sessionContent string
 	if m.dashboard.activeSession != nil {
 		elapsed := time.Since(m.dashboard.activeSession.StartAt)
-		expectedMinutes := int(m.dashboard.activeSession.ExpectedDuration.Minutes())
 		elapsedMinutes := int(elapsed.Minutes())
 
 		sessionInfo := fmt.Sprintf("🎯 Topic: %s\n", m.dashboard.activeSession.Topic)
-		sessionInfo += fmt.Sprintf("⏱️  Expected: %d minutes\n", expectedMinutes)
+		if m.dashboard.activeSession.ExpectedDuration > 0 {
+			expectedMinutes := int(m.dashboard.activeSession.ExpectedDuration.Minutes())
+			sessionInfo += fmt.Sprintf("⏱️  Expected: %d minutes\n", expectedMinutes)
+		} else {
+			sessionInfo += "⏱️  Expected: manual (stop with 's')\n"
+		}
 		sessionInfo += fmt.Sprintf("🕐 Elapsed: %d minutes\n", elapsedMinutes)
 		sessionInfo += fmt.Sprintf("📝 Notes: %s\n", m.dashboard.activeSession.Notes)
-		sessionInfo += "\n" + m.progress.View()
-
-		sessionContent = sessionBoxS.Render(contentS.Render(sessionInfo) + "\n\n" + "⏰Rest time: " + timerView)
+		if m.dashboard.activeSession.ExpectedDuration > 0 {
+			sessionInfo += "\n" + m.progress.View()
+			sessionContent = sessionBoxS.Render(contentS.Render(sessionInfo) + "\n\n" + "⏰Rest time: " + timerView)
+		} else {
+			sessionInfo += "\nManual session in progress. Press 's' to stop when you're done."
+			sessionContent = sessionBoxS.Render(contentS.Render(sessionInfo))
+		}
 	} else {
 		sessionContent = sessionBoxS.Render(contentS.Render("No active session, press 'c' to create a new session"))
 	}

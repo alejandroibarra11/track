@@ -2,10 +2,10 @@ package track
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/alejandroibarra11/learn-tracker/internal/core"
 	"github.com/alejandroibarra11/learn-tracker/internal/tui"
+	"github.com/alejandroibarra11/learn-tracker/internal/utils"
 	"github.com/spf13/cobra"
 )
 
@@ -25,14 +25,18 @@ var startCmd = &cobra.Command{
 		}
 		defer tracker.Close()
 		if len(args) == 2 {
-			expectedDuration, err := time.ParseDuration(args[1] + "m")
+			expectedDuration, manual, err := utils.ParseExpectedDurationInput(args[1])
 			if err != nil {
 				return err
 			}
 			if err := tracker.StartSession(args[0], notes, expectedDuration); err != nil {
 				return err
 			}
-			fmt.Println("Session started for topic:", args[0])
+			if manual {
+				fmt.Printf("Manual session started for topic: %s (stop it with 'track stop')\n", args[0])
+			} else {
+				fmt.Println("Session started for topic:", args[0])
+			}
 			return nil
 		}
 		return StartSession(tracker)
@@ -56,8 +60,11 @@ func StartSession(tracker *core.Tracker) error {
 	if err := tracker.StartSession(choice, notes, expectedDuration); err != nil {
 		return err
 	}
-
-	fmt.Printf("⏱️ Iniciada: %s\n", choice)
+	if expectedDuration <= 0 {
+		fmt.Printf("⏱️ Iniciada (manual): %s\n", choice)
+	} else {
+		fmt.Printf("⏱️ Iniciada: %s\n", choice)
+	}
 
 	// Show dashboard after starting session
 	return StartDashboard()

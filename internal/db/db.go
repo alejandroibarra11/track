@@ -225,12 +225,16 @@ func (db *DB) GetSessionsByTimePeriod(start time.Time, end time.Time) ([]Session
 	for rows.Next() {
 		var session Session
 		var startStr, endStr string
-		err := rows.Scan(&session.ID, &session.TopicID, &startStr, &endStr, &session.Notes, &session.ExpectedDuration)
+		var expectedDuration sql.NullInt64
+		err := rows.Scan(&session.ID, &session.TopicID, &startStr, &endStr, &session.Notes, &expectedDuration)
 		if err != nil {
 			return nil, err
 		}
 		session.StartAt, _ = time.Parse(time.RFC3339, startStr)
 		session.EndAt, _ = time.Parse(time.RFC3339, endStr)
+		if expectedDuration.Valid {
+			session.ExpectedDuration = time.Duration(expectedDuration.Int64) * time.Minute
+		}
 		sessions = append(sessions, session)
 	}
 	return sessions, nil
@@ -294,8 +298,19 @@ func (db *DB) StartSession(topicName, notes string, expectedDuration time.Durati
 		return fmt.Errorf("failed to get or create topic: %w", err)
 	}
 
-	fmt.Println("Expected duration:", expectedDuration.Minutes())
-	_, err = db.conn.Exec("INSERT INTO sessions (topic_id, start_at, end_at, notes, expected_duration) VALUES (?, ?, NULL, ?, ?)", topic.ID, time.Now().Format(time.RFC3339), notes, expectedDuration.Minutes())
+	var expectedValue any
+	if expectedDuration <= 0 {
+		expectedValue = nil
+	} else {
+		expectedValue = int(expectedDuration / time.Minute)
+	}
+	_, err = db.conn.Exec(
+		"INSERT INTO sessions (topic_id, start_at, end_at, notes, expected_duration) VALUES (?, ?, NULL, ?, ?)",
+		topic.ID,
+		time.Now().Format(time.RFC3339),
+		notes,
+		expectedValue,
+	)
 	if err != nil {
 		return fmt.Errorf("failed to start session: %w", err)
 	}
@@ -318,13 +333,15 @@ func (db *DB) GetAllSessions() ([]Session, error) {
 	for rows.Next() {
 		var session Session
 		var startStr, endStr string
-		var expectedDuration float64
+		var expectedDuration sql.NullInt64
 		if err := rows.Scan(&session.ID, &session.Topic, &startStr, &endStr, &session.Notes, &expectedDuration); err != nil {
 			return nil, err
 		}
 		session.StartAt, _ = time.Parse(time.RFC3339, startStr)
 		session.EndAt, _ = time.Parse(time.RFC3339, endStr)
-		session.ExpectedDuration, _ = time.ParseDuration(fmt.Sprintf("%dm", int(expectedDuration)))
+		if expectedDuration.Valid {
+			session.ExpectedDuration = time.Duration(expectedDuration.Int64) * time.Minute
+		}
 		sessions = append(sessions, session)
 	}
 	return sessions, nil
@@ -467,7 +484,7 @@ func (db *DB) GetActiveSession() (*Session, error) {
 	`)
 	var id int
 	var topicName, startStr, notes string
-	var expectedDuration float64
+	var expectedDuration sql.NullInt64
 	if err := row.Scan(&id, &topicName, &startStr, &notes, &expectedDuration); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -475,7 +492,10 @@ func (db *DB) GetActiveSession() (*Session, error) {
 		return nil, err
 	}
 	start, _ := time.Parse(time.RFC3339, startStr)
-	expectedDurationDuration, _ := time.ParseDuration(fmt.Sprintf("%dm", int(expectedDuration)))
+	var expectedDurationDuration time.Duration
+	if expectedDuration.Valid {
+		expectedDurationDuration = time.Duration(expectedDuration.Int64) * time.Minute
+	}
 	return &Session{ID: id, Topic: topicName, StartAt: start, Notes: notes, ExpectedDuration: expectedDurationDuration}, nil
 }
 
