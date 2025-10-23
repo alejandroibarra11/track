@@ -46,7 +46,8 @@ type Milestone struct {
 type ProgressLog struct {
 	ID        int
 	TopicID   int
-	Date      string
+	Topic     string
+	Date      time.Time
 	UnitsDone int
 }
 
@@ -323,6 +324,7 @@ func (db *DB) GetAllSessions() ([]Session, error) {
 		FROM sessions s 
 		JOIN topics t ON t.id = s.topic_id 
 		WHERE s.end_at IS NOT NULL
+		ORDER BY s.start_at
 	`)
 	if err != nil {
 		return nil, err
@@ -341,6 +343,9 @@ func (db *DB) GetAllSessions() ([]Session, error) {
 		session.EndAt, _ = time.Parse(time.RFC3339, endStr)
 		if expectedDuration.Valid {
 			session.ExpectedDuration = time.Duration(expectedDuration.Int64) * time.Minute
+		}
+		if !session.StartAt.IsZero() && !session.EndAt.IsZero() {
+			session.ActualDuration = session.EndAt.Sub(session.StartAt)
 		}
 		sessions = append(sessions, session)
 	}
@@ -366,6 +371,37 @@ func (db *DB) StopLastSession() (*Session, error) {
 	start, _ := time.Parse(time.RFC3339, startStr)
 	endTime, _ := time.Parse(time.RFC3339, end)
 	return &Session{ID: id, Topic: topicName, StartAt: start, EndAt: endTime, Notes: notes}, nil
+}
+
+func (db *DB) GetAllProgressLogs() ([]ProgressLog, error) {
+	rows, err := db.conn.Query(`
+		SELECT pl.id, pl.topic_id, t.name, pl.date, pl.units_done
+		FROM progress_logs pl
+		JOIN topics t ON t.id = pl.topic_id
+		ORDER BY pl.date, t.name
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	logs := make([]ProgressLog, 0)
+	for rows.Next() {
+		var (
+			log     ProgressLog
+			dateStr string
+		)
+		if err := rows.Scan(&log.ID, &log.TopicID, &log.Topic, &dateStr, &log.UnitsDone); err != nil {
+			return nil, err
+		}
+		parsedDate, err := time.Parse("2006-01-02", dateStr)
+		if err != nil {
+			return nil, err
+		}
+		log.Date = parsedDate
+		logs = append(logs, log)
+	}
+	return logs, nil
 }
 
 func (db *DB) GetTotalWeekSummaryByDay() ([]time.Duration, error) {
